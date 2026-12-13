@@ -37,24 +37,31 @@ alias gbl='gs ll -a'
 
 alias resync='gs rs && gs rr'
 
-# Usage: bupdate <profile>
-# Installs the shared Brewfile plus ~/.config/Brewfile.<profile>.
+# Usage: bupdate [profile]
+# Installs the shared Brewfile, plus ~/.config/Brewfile.<profile> if given.
 function bupdate() {
-    if [ $# -ne 1 ]; then
-        echo "usage: bupdate <profile>  (e.g. personal, work)"
+    if [ $# -gt 1 ]; then
+        echo "usage: bupdate [profile]  (e.g. personal, work)"
         return 1
     fi
 
-    local profile_file="$HOME/.config/Brewfile.$1"
-    if [ ! -f "$profile_file" ]; then
-        echo "ERROR: $profile_file does not exist."
-        return 1
+    local profile_file=""
+    if [ $# -eq 1 ]; then
+        profile_file="$HOME/.config/Brewfile.$1"
+        if [ ! -f "$profile_file" ]; then
+            echo "ERROR: $profile_file does not exist."
+            return 1
+        fi
     fi
 
     brew update &&
-        brew bundle install --file="$HOME/.config/Brewfile" &&
-        brew bundle install --file="$profile_file" &&
-        brew upgrade
+        brew bundle install --file="$HOME/.config/Brewfile" || return 1
+
+    if [ -n "$profile_file" ]; then
+        brew bundle install --file="$profile_file" || return 1
+    fi
+
+    brew upgrade
 }
 
 function create_commit() {

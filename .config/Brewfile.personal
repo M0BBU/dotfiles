@@ -3,3 +3,4 @@
 cask "bitwarden"
 cask "signal"
 cask "protonvpn"
+cask "zoom"
