@@ -1,9 +1,17 @@
 # profile.nix
+#
+# Packages shared by every profile. You can optionally specify extra
+# paths to create profiles. See flake.nix.
 
-{ pkgs ? import <nixpkgs> { }, name ? "user-env" }: with pkgs;
+{ pkgs ? import <nixpkgs> { }
+, name ? "user-env"
+  # Directory of the flake this profile is installed from; `nix-rebuild` updates it.
+, flakeDir ? "~/.config/nix"
+, extraPaths ? [ ]
+}: with pkgs;
 
 buildEnv {
-  inherit name;
+  name = "user-env-${name}";
   # To get all the symlink we need
   extraOutputsToInstall = [ "out" "man" "lib" ];
   paths = [
@@ -12,16 +20,15 @@ buildEnv {
     nix-direnv
     direnv
     fzf
-    helix
-    google-cloud-sdk
-    hledger
+    git-spice
+    zsh-autosuggestions
 
     # this will create a script that will rebuild and upgrade your setup. Is using shell script syntax
     (writeScriptBin "nix-rebuild" ''
       #!${stdenv.shell}
-      cd ~/.config/nix || exit 1
+      cd ${flakeDir} || exit 1
       nix flake update
-      nix profile upgrade nix
+      nix profile upgrade ${name}
     '')
 
     (writeTextFile {
@@ -29,5 +36,5 @@ buildEnv {
       destination = "/nixpkgs-version";
       text = lib.version;
     })
-  ];
+  ] ++ extraPaths;
 }

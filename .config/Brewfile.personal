@@ -1,0 +1,5 @@
+# Casks only installed on personal machines.
+
+cask "bitwarden"
+cask "signal"
+cask "protonvpn"

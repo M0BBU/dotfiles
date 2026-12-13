@@ -1,10 +1,9 @@
+# Casks installed on every machine. Profile-specific casks live in
+# Brewfile.<profile> and are installed by `bupdate <profile>`.
+
 cask "hammerspoon"
-cask "bitwarden"
 cask "jimeh/emacs-builds/emacs-app"
-cask "anki"
 cask "kitty"
-cask "signal"
-cask "protonvpn"
 
 # My favorite font.
 cask "font-comic-mono"
