@@ -1,4 +1,8 @@
+;;; -*- lexical-binding: t; -*-
+
 (setq package-enable-at-startup nil)
+
+(setenv "MACOSX_DEPLOYMENT_TARGET" "11.0")
 
 (defvar elpaca-installer-version 0.11)
 (defvar elpaca-directory (expand-file-name "elpaca/" user-emacs-directory))

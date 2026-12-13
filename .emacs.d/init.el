@@ -6,13 +6,17 @@
   (elpaca-use-package-mode))
 
 (use-package emacs
+  :bind (("M-o" . other-window)
+         ;; Scrolls one line without moving cursor.
+         ("M-n" . scroll-up-line)
+         ("M-p" . scroll-down-line)
+         ("C-c C-c" . compile)
+         ("C-x v" . shrink-window))
   :config
   ;; Some nice defaults.
   (setq
-   ;; No GNU message.
-   inhibit-startup-message t
-   ;; No welcome message.
-   inhibit-splash-screen t
+   ;; No splash screen.
+   inhibit-startup-screen t
    ;; No reminder for scratch buffer.
    initial-scratch-message nil
    ;; No dings!
@@ -24,18 +28,18 @@
    ;; I dunno how to fix the warnings with native-comp :]
    native-comp-async-report-warnings-errors 'silent
    ;; Sets CMD to Meta on Mac. Saves my fingers.
-   mac-command-modifier 'meta)
+   mac-command-modifier 'meta
+   ;; Accept `y` or `n` instead of yes or no.
+   use-short-answers t)
 
-  ;; 80 character line limit
-  (setopt display-fill-column-indicator-column 80)
+  ;; 80 character lines, with an indicator at the limit.
+  (setq-default fill-column 80)
   (global-display-fill-column-indicator-mode)
 
   ;; Line numbers
   (global-display-line-numbers-mode)
   ;; Ensure files are always updated after git
   (global-auto-revert-mode t)
-  ;; Ensure files are always updated after git in remote!
-  (setq auto-revert-remote-files nil)
 
   ;; Get rid of top ui for more screen space.
   (tooltip-mode -1)
@@ -43,21 +47,14 @@
   (menu-bar-mode -1)
   (scroll-bar-mode -1)
 
-  ;; Default indentation.
-  (setq-default indent-tabs-mode nil)
-  (setq-default tab-width 4)
+  ;; Default indentation: no tabs, 4-char indents. The setq-default is needed
+  ;; because these become buffer-local when set.
+  (setq-default indent-tabs-mode nil
+                tab-width 4)
   (setq indent-line-function 'insert-tab)
-  ;; Don't mix tabs and spaces. The setq-default is needed because this becomes
-  ;; a buffer-local variable when set (I believe).
-  (setq-default indent-tabs-mode nil)
-  ;; I like 4-char indents :)
-  (setq-default tab-width 4)
 
   ;; Smooth scrolling.
   (pixel-scroll-precision-mode)
-
-  ;; Sets M-o to switch windows.
-  (global-set-key "\M-o" 'other-window)
 
   ;; Mode line luxuries.
   (column-number-mode)
@@ -69,19 +66,11 @@
   ;; Lets you highlight and delete.
   (delete-selection-mode t)
 
-  ;; Accept `y` or `n` instead of yes or no.
-  (defalias 'yes-or-no-p 'y-or-n-p)
-
-  ;; Scrolls one line without moving cursor.
-  (global-set-key (kbd "M-n") #'scroll-up-line)
-  (global-set-key (kbd "M-p") #'scroll-down-line)
-  (keymap-global-set "C-c C-c" #'compile)
-
   (setq compilation-scroll-output t)
 
   ;; Proper shell when executing commands with either shell-command or compile.
-  (setq shell-file-name "zsh")
-  (setq shell-command-switch "-ic")
+  (setq shell-file-name "zsh"
+        shell-command-switch "-ic")
 
   ;; Get rid of trailing whitespace.
   (add-hook 'before-save-hook #'delete-trailing-whitespace)
@@ -97,9 +86,6 @@
    auto-save-default nil
    create-lockfiles nil)
 
-  ;; 80 character lines!
-  (setq-default fill-column 80)
-
   ;; Custom theme.
   (setq modus-themes-common-palette-overrides
         '((border-mode-line-active unspecified)
@@ -111,18 +97,157 @@
           (bg-line-number-inactive unspecified "#181818")))
   (load-theme 'modus-vivendi-tinted t))
 
-(use-package ansi-color
-  :config
-  (add-hook 'compilation-filter-hook #'ansi-color-compilation-filter))
+(use-package shell-maker
+  :ensure (:host github :repo "xenodium/shell-maker"))
 
-;; Enable Vertico.
+(use-package acp
+  :ensure (:host github :repo "xenodium/acp.el"))
+
+(defun my/agent-ask-region (instruction)
+  "Send INSTRUCTION about the selected region to this project's agent shell."
+  (unless (use-region-p) (user-error "Select a region first"))
+  (unless buffer-file-name (user-error "Buffer is not visiting a file"))
+  (let ((text (format "%s\n\n%s lines %d-%d"
+                      instruction
+                      buffer-file-name
+                      (line-number-at-pos (region-beginning))
+                      (line-number-at-pos (max (region-beginning)
+                                               (1- (region-end)))))))
+    (deactivate-mark)
+    (require 'agent-shell)
+    (agent-shell-insert :text text
+                        :submit t
+                        :shell-buffer (agent-shell--shell-buffer))))
+
+(defun my/agent-explain-region ()
+  "Ask the agent to explain the selected region."
+  (interactive)
+  (my/agent-ask-region "Explain what this code does:"))
+
+(defun my/agent-refactor-region (how)
+  "Ask the agent to refactor the selected region according to HOW."
+  (interactive "sRefactor how? ")
+  (my/agent-ask-region (format "Refactor this code: %s" how)))
+
+;; This is for managing agent sessions. Pick project first which then lets me
+;; pick the correct agent session.
+(defun my/pick (prompt choices)
+  "Read one of CHOICES with PROMPT, without asking when there is only one."
+  (if (cdr choices)
+      (completing-read prompt choices nil t)
+    (car choices)))
+
+(defun my/agent-switch-session ()
+  "Switch to an agent session, choosing its project first."
+  (interactive)
+  (require 'agent-shell)
+  (let* ((by-project (or (seq-group-by
+                          (lambda (buffer)
+                            (abbreviate-file-name
+                             (buffer-local-value 'default-directory buffer)))
+                          (agent-shell-buffers))
+                         (user-error "No agent sessions")))
+         (project (my/pick "Project: " (mapcar #'car by-project)))
+         (sessions (mapcar #'buffer-name
+                           (alist-get project by-project nil nil #'equal))))
+    (switch-to-buffer (my/pick (format "Session in %s: " project) sessions))))
+
+(use-package agent-shell
+  :ensure (:host github :repo "xenodium/agent-shell")
+  :custom
+  ;; Name shells "project [status] title" so they sort and filter by project.
+  (agent-shell-buffer-name-format
+   (lambda (_agent-name project-name)
+     (if (derived-mode-p 'agent-shell-mode)
+         (string-trim
+          (format "%s [%s] %s" project-name
+                  (agent-shell-status)
+                  (or (agent-shell-session-title) "")))
+       project-name)))
+  :bind (("C-c a a" . agent-shell-toggle)
+         ("C-c a n" . agent-shell-new-shell)
+         ;; Pick a project, then a session in it.
+         ("C-c a b" . my/agent-switch-session)
+         ("C-c a w" . agent-shell-new-worktree-shell)
+         ;; Send region or error at point, then type the question.
+         ("C-c a s" . agent-shell-send-dwim)
+         ("C-c a f" . agent-shell-send-file)
+         ("C-c a c" . agent-shell-prompt-compose)
+         ("C-c a e" . my/agent-explain-region)
+         ("C-c a r" . my/agent-refactor-region)
+         ;; Scroll by line like everywhere else, and move prompt history to
+         ;; M-j (next) and M-k (previous).
+         :map agent-shell-mode-map
+         ("M-n" . scroll-up-line)
+         ("M-p" . scroll-down-line)
+         ("M-j" . comint-next-input)
+         ("M-k" . comint-previous-input)))
+
+;; Colours in compilation buffers.
+(use-package ansi-color
+  :hook (compilation-filter . ansi-color-compilation-filter))
+
+;; My dotfiles (including this directory) live in a bare repo at ~/.mycfg with
+;; ~ as the work tree, so magit can't discover it on its own.
+(defconst my/dotfiles-git-args
+  (list (concat "--git-dir=" (expand-file-name "~/.mycfg"))
+        (concat "--work-tree=" (expand-file-name "~")))
+  "Git arguments that point at the bare dotfiles repo.")
+
+(defun my/magit-status ()
+  "Like `magit-status', but use the ~/.mycfg bare repo outside a normal repo."
+  (interactive)
+  (require 'magit)
+  (setq magit-git-global-arguments
+        (seq-difference magit-git-global-arguments my/dotfiles-git-args))
+  (if (locate-dominating-file default-directory ".git")
+      (call-interactively #'magit-status)
+    (setq magit-git-global-arguments
+          (append my/dotfiles-git-args magit-git-global-arguments))
+    (magit-status-setup-buffer (expand-file-name "~/"))))
+
+(use-package magit
+  :ensure t
+  :bind (("C-x g" . my/magit-status)
+         ;; Scroll by line, like everywhere else, instead of jumping between
+         ;; sibling sections.
+         :map magit-mode-map
+         ("M-n" . scroll-up-line)
+         ("M-p" . scroll-down-line))
+  :custom
+  ;; Open the status buffer in the current window instead of splitting.
+  (magit-display-buffer-function
+   #'magit-display-buffer-same-window-except-diff-v1)
+  ;; Highlight the exact words that changed within each hunk line.
+  (magit-diff-refine-hunk 'all)
+  :config
+
+  ;; Some macos specific optimization. Apparently, the /usr/bin/git binary
+  ;; on macOS is a shim binary which almost doubles the cost of each git call!
+  (when (eq system-type 'darwin)
+    (let ((git "/Library/Developer/CommandLineTools/usr/bin/git"))
+      (when (file-executable-p git)
+        (setq magit-git-executable git))))
+  ;; Needed so staging hunks doesn't hang over TRAMP connections that use
+  ;; `tramp-direct-async-process' (enabled in the tramp block below).  This is
+  ;; a plain defvar, so it has to be set with setq rather than :custom.
+  (setq magit-tramp-pipe-stty-settings 'pty))
+
+(use-package diff-hl
+  :ensure t
+  :hook (magit-post-refresh . diff-hl-magit-post-refresh)
+  ;; The default keys live under C-x v, which I use for `shrink-window'.
+  :custom
+  ;; Never run it for files opened over TRAMP.
+  (diff-hl-disable-on-remote t)
+  :bind (("C-c d" . global-diff-hl-mode) ;; toggle everywhere
+         :map diff-hl-mode-map
+              ("C-c ]" . diff-hl-next-hunk)
+              ("C-c [" . diff-hl-previous-hunk)
+              ("C-c =" . diff-hl-show-hunk)))
+
 (use-package vertico
-  :ensure
-  ;; custom:
-  ;; (vertico-scroll-margin 0) ;; Different scroll margin
-  ;; (vertico-count 20) ;; Show more candidates
-  ;; (vertico-resize t) ;; Grow and shrink the Vertico minibuffer
-  ;; (vertico-cycle t) ;; Enable cycling for `vertico-next/previous'
+  :ensure t
   :init
   (vertico-mode))
 
@@ -139,15 +264,13 @@
   :hook (rfn-eshadow-update-overlay . vertico-directory-tidy))
 
 (use-package orderless
-  :ensure
+  :ensure t
   :custom
   (completion-styles '(orderless basic))
   (completion-category-overrides '((file (styles basic partial-completion)))))
 
-;; Example configuration for Consult
 (use-package consult
-  :ensure
-  ;; Replace bindings. Lazily loaded by `use-package'.
+  :ensure t
   :bind (;; C-c bindings in `mode-specific-map'
          ("C-c M-x" . consult-mode-command)
          ("C-c h" . consult-history)
@@ -171,16 +294,16 @@
          ("M-y" . consult-yank-pop)                ;; orig. yank-pop
          ;; M-g bindings in `goto-map'
          ("M-g e" . consult-compile-error)
-         ("M-g f" . consult-flymake)               ;; Alternative: consult-flycheck
+         ("M-g f" . consult-flymake)
          ("M-g g" . consult-goto-line)             ;; orig. goto-line
          ("M-g M-g" . consult-goto-line)           ;; orig. goto-line
-         ("M-g o" . consult-outline)               ;; Alternative: consult-org-heading
+         ("M-g o" . consult-outline)
          ("M-g m" . consult-mark)
          ("M-g k" . consult-global-mark)
          ("M-g i" . consult-imenu)
          ("M-g I" . consult-imenu-multi)
          ;; M-s bindings in `search-map'
-         ("M-s f" . consult-fd)                  ;; Alternative: consult-fd
+         ("M-s f" . consult-fd)
          ("M-s c" . consult-locate)
          ("M-s g" . consult-grep)
          ("M-s G" . consult-git-grep)
@@ -201,17 +324,11 @@
          ("M-s" . consult-history)                 ;; orig. next-matching-history-element
          ("M-r" . consult-history))                ;; orig. previous-matching-history-element
 
-  ;; Enable automatic preview at point in the *Completions* buffer. This is
-  ;; relevant when you use the default completion UI.
+  ;; Preview at point in the *Completions* buffer.
   :hook (completion-list-mode . consult-preview-at-point-mode)
 
-  ;; The :init configuration is always executed (Not lazy)
   :init
-
-  ;; Tweak the register preview for `consult-register-load',
-  ;; `consult-register-store' and the built-in commands.  This improves the
-  ;; register formatting, adds thin separator lines, register sorting and hides
-  ;; the window mode line.
+  ;; Nicer register preview window.
   (advice-add #'register-preview :override #'consult-register-window)
   (setq register-preview-delay 0.5)
 
@@ -219,59 +336,30 @@
   (setq xref-show-xrefs-function #'consult-xref
         xref-show-definitions-function #'consult-xref)
 
-  ;; Configure other variables and modes in the :config section,
-  ;; after lazily loading the package.
   :config
-
-  ;; Optionally configure preview. The default value
-  ;; is 'any, such that any key triggers the preview.
-  ;; (setq consult-preview-key 'any)
-  ;; (setq consult-preview-key "M-.")
-  ;; (setq consult-preview-key '("S-<down>" "S-<up>"))
-  ;; For some commands and buffer sources it is useful to configure the
-  ;; :preview-key on a per-command basis using the `consult-customize' macro.
+  ;; Debounce previews for the commands where they are expensive.
   (consult-customize
    consult-theme :preview-key '(:debounce 0.2 any)
    consult-ripgrep consult-git-grep consult-grep consult-man
    consult-bookmark consult-recent-file consult-xref
    consult--source-bookmark consult--source-file-register
    consult--source-recent-file consult--source-project-recent-file
-   ;; :preview-key "M-."
    :preview-key '(:debounce 0.4 any))
 
-  ;; Optionally configure the narrowing key.
-  ;; Both < and C-+ work reasonably well.
-  (setq consult-narrow-key "<") ;; "C-+"
-
-  ;; Optionally make narrowing help available in the minibuffer.
-  ;; You may want to use `embark-prefix-help-command' or which-key instead.
-  ;; (keymap-set consult-narrow-map (concat consult-narrow-key " ?") #'consult-narrow-help)
-  )
+  (setq consult-narrow-key "<"))
 
 (use-package embark
   :ensure t
-
   :bind
-  (("C-." . embark-act)         ;; pick some comfortable binding
-   ("C-;" . embark-export)        ;; good alternative: M-.
+  (("C-." . embark-act)
+   ("C-;" . embark-export)
    ("C-h B" . embark-bindings)) ;; alternative for `describe-bindings'
 
   :init
-
-  ;; Optionally replace the key help with a completing-read interface
+  ;; Replace the key help with a completing-read interface
   (setq prefix-help-command #'embark-prefix-help-command)
 
-  ;; Show the Embark target at point via Eldoc. You may adjust the
-  ;; Eldoc strategy, if you want to see the documentation from
-  ;; multiple providers. Beware that using this can be a little
-  ;; jarring since the message shown in the minibuffer can be more
-  ;; than one line, causing the modeline to move up and down:
-
-  ;; (add-hook 'eldoc-documentation-functions #'embark-eldoc-first-target)
-  ;; (setq eldoc-documentation-strategy #'eldoc-documentation-compose-eagerly)
-
   :config
-
   ;; Hide the mode line of the Embark live/completions buffers
   (add-to-list 'display-buffer-alist
                '("\\`\\*Embark Collect \\(Live\\|Completions\\)\\*"
@@ -279,82 +367,75 @@
                  (window-parameters (mode-line-format . none)))))
 
 (use-package embark-consult
-  :ensure
+  :ensure t
   :hook
   (embark-collect-mode . consult-preview-at-point-mode))
 
 (use-package wgrep
-  :ensure)
+  :ensure t)
 
 (use-package direnv
-  :ensure
+  :ensure t
   :config
   (direnv-mode))
 
 (use-package bazel
-  :ensure (bazel-mode :type git :host github :repo "bazelbuild/emacs-bazel-mode"))
+  :ensure (bazel-mode :type git :host github :repo "bazelbuild/emacs-bazel-mode")
+  :mode (("\\.star\\'" . bazel-mode)
+         ("\\.bazel\\'" . bazel-mode)))
 
 (use-package c-ts-mode
-  :custom
-  ;; 2 space indentation makes me want to die.
-  (c-ts-mode-indent-offset 4)
-  (c-ts-mode-indent-style 'linux)
+  :init
   ;; Override the default c/c++ modes that emacs comes with.
   (add-to-list 'major-mode-remap-alist '(c-mode . c-ts-mode))
   (add-to-list 'major-mode-remap-alist '(c++-mode . c++-ts-mode))
-  (add-to-list 'major-mode-remap-alist
-               '(c-or-c++-mode . c-or-c++-ts-mode)))
+  (add-to-list 'major-mode-remap-alist '(c-or-c++-mode . c-or-c++-ts-mode))
+  :custom
+  ;; 2 space indentation makes me want to die.
+  (c-ts-mode-indent-offset 4)
+  (c-ts-mode-indent-style 'linux))
+
+(use-package go-ts-mode
+  :mode "\\.go\\'"
+  :custom
+  (go-ts-mode-indent-offset 4)
+  :hook (go-ts-mode . (lambda () (electric-indent-local-mode -1))))
 
 (use-package nix-mode
-  :ensure
-  :mode "\\.nix\\')")
+  :ensure t
+  :mode "\\.nix\\'")
 
 (use-package haskell-mode
-  :ensure)
+  :ensure t)
 
 (use-package rust-mode
-  :ensure)
+  :ensure t)
 
 (use-package htmlize
-  :ensure)
-
-(use-package ledger-mode
-  :ensure
-  :init
-  (add-to-list 'auto-mode-alist '("\\.\\(h?ledger\\|journal\\|j\\)$" . ledger-mode))
-  ;; (setq ledger-binary-path "path-to-fix-hledger-script.see-below")
-  (setq ledger-mode-should-check-version nil)
-  (setq ledger-report-links-in-register nil)
-  (setq ledger-report-auto-width nil)
-  (setq ledger-report-native-highlighting-arguments '("--color=always"))
-  (setq ledger-highlight-xact-under-point nil)
-  (setq ledger-default-date-format ledger-iso-date-format))
+  :ensure t)
 
 (use-package csv-mode
-  :ensure)
+  :ensure t)
 
 (use-package tramp
   :config
   (setq remote-file-name-inhibit-locks t
-        tramp-use-scp-direct-remote-copying t
         remote-file-name-inhibit-auto-save-visited t
-        remote-file-name-inhibit-auto-save t)
-  (setq tramp-copy-size-limit (* 1024 1024) ;; 1MB
-        tramp-verbose 2)
-  ;; Use ssh controlmaster multiplexing (reuses connections).
-  (setq tramp-ssh-controlmaster-options
+        remote-file-name-inhibit-auto-save t
+        tramp-use-scp-direct-remote-copying t
+        tramp-copy-size-limit (* 1024 1024) ;; 1MB
+        tramp-verbose 2
+        ;; Prefer ssh over scp for file operations — fewer connection setups.
+        tramp-default-method "ssh"
+        ;; Use ssh controlmaster multiplexing (reuses connections).
+        tramp-ssh-controlmaster-options
         (concat "-o ControlMaster=auto "
                 "-o ControlPath=~/.ssh/cm-%%r@%%h:%%p "
-                "-o ControlPersist=10m "))
-  ;; Prefer ssh over scp for file operations — fewer connection setups.
-  (setq tramp-default-method "ssh")
-  ;; Cache remote files for 10 minutes before re-checking.
-  (setq tramp-completion-reread-directory-timeout 600)
-  ;; Don't let vc-mode check remote files on every open.
-  (setq vc-ignore-dir-regexp
-        (format "%s\\|%s"
-                vc-ignore-dir-regexp
-                tramp-file-name-regexp))
+                "-o ControlPersist=10m ")
+        ;; Don't let vc-mode check remote files on every open.
+        vc-ignore-dir-regexp
+        (format "%s\\|%s" vc-ignore-dir-regexp tramp-file-name-regexp))
+
   (connection-local-set-profile-variables
    'remote-direct-async-process
    '((tramp-direct-async-process . t)))
@@ -365,19 +446,18 @@
 
   (connection-local-set-profiles
    '(:application tramp :protocol "scp")
-   'remote-direct-async-process)
-
-  (setq magit-tramp-pipe-stty-settings 'pty))
+   'remote-direct-async-process))
 
 (use-package ox-rss
-  :ensure)
+  :ensure t)
 
-;;;###autoload
-(add-to-list 'auto-mode-alist (cons "\\.go\\'" 'go-ts-mode))
-(add-to-list 'auto-mode-alist (cons "\\.star\\'" 'bazel-mode))
-(add-to-list 'auto-mode-alist (cons "\\.bazel\\'" 'bazel-mode))
-(add-hook 'go-ts-mode (lambda () (electric-indent-local-mode -1)))
-(setq go-ts-mode-indent-offset 4)
+(use-package markdown-mode
+  :ensure t)
+
+(use-package protobuf-mode
+  :ensure (protobuf-mode :host github
+                         :repo "protocolbuffers/protobuf"
+                         :files ("editors/protobuf-mode.el")))
 
 ;; For my org mode blogging :]
 (add-hook 'org-mode-hook #'auto-fill-mode)
@@ -393,46 +473,26 @@
          "#+TITLE: %((lambda() post-title))\n#+DATE: %t\n#+FILETAGS: :%^{Tags}:\n\n%?"
          :jump-to-captured t)))
 
-(defun cleinad/publish-local()
+(defun cleinad/publish-local ()
   (interactive)
   (load-file "~/code/cleinad.com/blog.el")
   (org-publish "cleinad.com" t))
 
-(defun cleinad/publish-site()
+(defun cleinad/publish-site ()
   (interactive)
-  (load-file "~/code/cleinad.com/blog.el")
-
   (let* ((local-path "~/code/cleinad.com/html")
          (server (getenv "SERVER"))
          (port (getenv "PORT"))
          (scp-cmd (format "scp -P %s -r %s %s:/var/www/cleinad.com/" port local-path server)))
 
-    (if (file-directory-p local-path)
-        (message "Deleting html directory...")
+    (when (file-directory-p local-path)
+      (message "Deleting html directory...")
       (delete-directory local-path t))
 
-    (org-publish "cleinad.com" t)
+    (cleinad/publish-local)
 
     (message "Syncing to server...")
 
     (if (= 0 (shell-command scp-cmd))
         (message "Update successful!")
       (error "Failed to sync!"))))
-
-
-;; Need to tell emacs where to get the grammars
-(setq treesit-language-source-alist
-      '((go "https://github.com/tree-sitter/tree-sitter-go" "v0.20.0")
-        (gomod "https://github.com/camdencheek/tree-sitter-go-mod" "v1.1.0")
-        (starlark "https://github.com/tree-sitter-grammars/tree-sitter-starlark.git" "v1.1.0")
-        (rust "https://github.com/tree-sitter/tree-sitter-rust" "v0.21.2")
-        (cpp "https://github.com/tree-sitter/tree-sitter-cpp" "v0.22.0" "src")
-        (c "https://github.com/tree-sitter/tree-sitter-c" "v0.23.2" "src")
-        (bash "https://github.com/tree-sitter/tree-sitter-bash")
-        (cmake "https://github.com/uyha/tree-sitter-cmake")
-        (elisp "https://github.com/Wilfred/tree-sitter-elisp")
-        (json "https://github.com/tree-sitter/tree-sitter-json")
-        (make "https://github.com/alemuller/tree-sitter-make")
-        (markdown "https://github.com/ikatyang/tree-sitter-markdown")
-        (toml "https://github.com/tree-sitter/tree-sitter-toml")
-        (yaml "https://github.com/ikatyang/tree-sitter-yaml")))
