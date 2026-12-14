@@ -21,6 +21,7 @@ buildEnv {
     direnv
     fzf
     git-spice
+    gh
     zsh-autosuggestions
 
     # this will create a script that will rebuild and upgrade your setup. Is using shell script syntax

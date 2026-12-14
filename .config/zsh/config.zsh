@@ -3,6 +3,7 @@ eval "$(direnv hook zsh)"
 source ~/.nix-profile/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 source <(fzf --zsh)
 
+autoload -Uz compinit && compinit
 autoload -Uz vcs_info add-zsh-hook
 add-zsh-hook precmd vcs_info
 zstyle ':vcs_info:git:*' formats '%b '
@@ -15,6 +16,11 @@ export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=spice.branchCreate.prefix
 export GIT_CONFIG_VALUE_0="$USER/"
 
+alias ccode='codex --yolo'
+
+alias k=kubectl
+source <(kubectl completion zsh)
+
 alias config='/usr/bin/git --git-dir=$HOME/.mycfg/ --work-tree=$HOME'
 
 alias ll='ls -alF --color=auto'
@@ -26,7 +32,7 @@ alias grc='git rebase --continue'
 alias gsw='git switch'
 alias gst='git status'
 
-alias gcc=create_commit
+alias gcc='gs bc -a -m'
 alias gcm='git commit -m'
 alias gcf='gs cc -a -m'
 alias gca='gs ca -a --no-edit'
@@ -62,17 +68,6 @@ function bupdate() {
     fi
 
     brew upgrade
-}
-
-function create_commit() {
-    if [ $# -eq 0 ]; then
-        echo "No arguments provided. Exiting."
-        return 1
-    fi
-
-    parent="$(git rev-parse --abbrev-ref HEAD)"
-    gs bc -a -m $1
-    git branch --set-upstream-to=$parent
 }
 
 function clean_git_branches() {

@@ -380,7 +380,7 @@
   (direnv-mode))
 
 (use-package bazel
-  :ensure (bazel-mode :type git :host github :repo "bazelbuild/emacs-bazel-mode")
+  :ensure t
   :mode (("\\.star\\'" . bazel-mode)
          ("\\.bazel\\'" . bazel-mode)))
 
