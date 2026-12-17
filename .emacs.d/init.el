@@ -32,12 +32,11 @@
    ;; Accept `y` or `n` instead of yes or no.
    use-short-answers t)
 
-  ;; 80 character lines, with an indicator at the limit.
+  ;; Keep editing guides out of Magit, agent shells and command output.
   (setq-default fill-column 80)
-  (global-display-fill-column-indicator-mode)
-
-  ;; Line numbers
-  (global-display-line-numbers-mode)
+  (dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook))
+    (add-hook hook #'display-line-numbers-mode)
+    (add-hook hook #'display-fill-column-indicator-mode))
   ;; Ensure files are always updated after git
   (global-auto-revert-mode t)
 
@@ -98,9 +97,11 @@
   (load-theme 'modus-vivendi-tinted t))
 
 (use-package shell-maker
+  :defer t
   :ensure (:host github :repo "xenodium/shell-maker"))
 
 (use-package acp
+  :defer t
   :ensure (:host github :repo "xenodium/acp.el"))
 
 (defun my/agent-ask-region (instruction)
@@ -152,8 +153,21 @@
                            (alist-get project by-project nil nil #'equal))))
     (switch-to-buffer (my/pick (format "Session in %s: " project) sessions))))
 
+(defun my/agent-new-codex-yolo ()
+  "Start a fresh Codex shell without approval prompts or sandboxing."
+  (interactive)
+  (require 'agent-shell)
+  (let ((config (agent-shell-openai-make-codex-config)))
+    (setf (alist-get :default-session-mode-id config)
+          (lambda () "agent-full-access"))
+    (agent-shell-start :config config)))
+
 (use-package agent-shell
   :ensure (:host github :repo "xenodium/agent-shell")
+  :preface
+  ;; Free the old single-command binding when reloading this config.
+  (when (eq (global-key-binding (kbd "C-c a n")) 'agent-shell-new-shell)
+    (keymap-global-unset "C-c a n"))
   :custom
   ;; Name shells "project [status] title" so they sort and filter by project.
   (agent-shell-buffer-name-format
@@ -165,7 +179,8 @@
                   (or (agent-shell-session-title) "")))
        project-name)))
   :bind (("C-c a a" . agent-shell-toggle)
-         ("C-c a n" . agent-shell-new-shell)
+         ("C-c a n n" . agent-shell-new-shell)
+         ("C-c a n c" . my/agent-new-codex-yolo)
          ;; Pick a project, then a session in it.
          ("C-c a b" . my/agent-switch-session)
          ("C-c a w" . agent-shell-new-worktree-shell)
@@ -206,6 +221,9 @@
           (append my/dotfiles-git-args magit-git-global-arguments))
     (magit-status-setup-buffer (expand-file-name "~/"))))
 
+(autoload 'magit-ai-review-open (expand-file-name "lisp/magit-ai-review" user-emacs-directory) nil t)
+(keymap-global-set "C-c p r" #'magit-ai-review-open)
+
 (use-package magit
   :ensure t
   :bind (("C-x g" . my/magit-status)
@@ -221,6 +239,7 @@
   ;; Highlight the exact words that changed within each hunk line.
   (magit-diff-refine-hunk 'all)
   :config
+  (require 'magit-spice (expand-file-name "lisp/magit-spice" user-emacs-directory))
 
   ;; Some macos specific optimization. Apparently, the /usr/bin/git binary
   ;; on macOS is a shim binary which almost doubles the cost of each git call!
@@ -372,12 +391,16 @@
   (embark-collect-mode . consult-preview-at-point-mode))
 
 (use-package wgrep
+  :defer t
   :ensure t)
 
-(use-package direnv
+(use-package envrc
   :ensure t
+  :custom
+  (envrc-async t)
   :config
-  (direnv-mode))
+  (require 'worktree-direnv (expand-file-name "lisp/worktree-direnv" user-emacs-directory))
+  (envrc-global-mode 1))
 
 (use-package bazel
   :ensure t
@@ -406,18 +429,23 @@
   :mode "\\.nix\\'")
 
 (use-package haskell-mode
+  :defer t
   :ensure t)
 
 (use-package rust-mode
+  :defer t
   :ensure t)
 
 (use-package htmlize
+  :defer t
   :ensure t)
 
 (use-package csv-mode
+  :defer t
   :ensure t)
 
 (use-package tramp
+  :defer t
   :config
   (setq remote-file-name-inhibit-locks t
         remote-file-name-inhibit-auto-save-visited t
@@ -449,12 +477,15 @@
    'remote-direct-async-process))
 
 (use-package ox-rss
+  :after ox
   :ensure t)
 
 (use-package markdown-mode
+  :defer t
   :ensure t)
 
 (use-package protobuf-mode
+  :defer t
   :ensure (protobuf-mode :host github
                          :repo "protocolbuffers/protobuf"
                          :files ("editors/protobuf-mode.el")))

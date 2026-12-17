@@ -4,9 +4,11 @@
   inputs = {
     nixpkgs.url = "nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    direnv-instant.url = "github:Mic92/direnv-instant";
+    direnv-instant.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, direnv-instant }:
     {
       lib.mkProfile =
         { system, name, flakeDir ? "~/.config/nix", extraPaths ? (pkgs: [ ]) }:
@@ -17,7 +19,7 @@
           };
         in import ./profile.nix {
           inherit pkgs name flakeDir;
-          extraPaths = extraPaths pkgs;
+          extraPaths = [ direnv-instant.packages.${system}.default ] ++ extraPaths pkgs;
         };
     }
     // flake-utils.lib.eachDefaultSystem (system: rec {

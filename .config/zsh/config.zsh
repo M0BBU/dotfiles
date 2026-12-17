@@ -1,4 +1,4 @@
-eval "$(direnv hook zsh)"
+eval "$(direnv-instant hook zsh)"
 
 source ~/.nix-profile/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 source <(fzf --zsh)
